@@ -1,5 +1,4 @@
 import torch.nn as nn
-import torch
 from ..layers.RevIN import RevIN
 from ..layers.fuzzy_pack import (
     FuzzyAttention_Sigma,
