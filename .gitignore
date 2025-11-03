@@ -1,0 +1,6 @@
+.idea/
+.vscode/
+.git
+*.DS_Store
+venv/
+**/__pycache__/

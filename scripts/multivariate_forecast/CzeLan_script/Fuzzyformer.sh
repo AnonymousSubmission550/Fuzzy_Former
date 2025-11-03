@@ -1,0 +1,11 @@
+#0.166055	0.213385
+python ./scripts/run_benchmark.py --config-path "rolling_forecast_config.json" --data-name-list "CzeLan.csv" --strategy-args '{"horizon": 96}' --model-name "fuzzyformer.Fuzzyformer" --model-hyper-params '{"horizon": 96, "loss": "MAE", "lradj": "type1", "norm": true, "num_epochs": 20, "patience": 5, "seq_len": 512,"batch_size": 32, "dropout": 0.1, "fc_dropout": 0.1,  "patch_len":64, "n_rule":16,"e_layers": 1, "lr": 5e-2}' --deterministic "full" --gpus 0 --num-workers 0 --timeout 60000 --save-path "CzeLan/Fuzzyformer"
+
+#0.195107	0.233122
+python ./scripts/run_benchmark.py --config-path "rolling_forecast_config.json" --data-name-list "CzeLan.csv" --strategy-args '{"horizon": 192}' --model-name "fuzzyformer.Fuzzyformer" --model-hyper-params '{"horizon": 192, "loss": "MAE", "lradj": "type1", "norm": true, "num_epochs": 20, "patience": 5, "seq_len": 512,"batch_size": 32, "dropout": 0.1, "fc_dropout": 0.1,  "patch_len":64, "n_rule":16,"e_layers": 1, "lr": 5e-2}' --deterministic "full" --gpus 0 --num-workers 0 --timeout 60000 --save-path "CzeLan/Fuzzyformer"
+
+#0.223340	0.265639
+python ./scripts/run_benchmark.py --config-path "rolling_forecast_config.json" --data-name-list "CzeLan.csv" --strategy-args '{"horizon": 336}' --model-name "fuzzyformer.Fuzzyformer" --model-hyper-params '{"horizon": 336, "loss": "MAE", "lradj": "type1", "norm": true, "num_epochs": 20, "patience": 5, "seq_len": 512,"batch_size": 32, "dropout": 0.1, "fc_dropout": 0.1,  "patch_len":64, "n_rule":16,"e_layers": 1, "lr": 1e-2}' --deterministic "full" --gpus 0 --num-workers 0 --timeout 60000 --save-path "CzeLan/Fuzzyformer"
+
+#0.263467	0.299566
+python ./scripts/run_benchmark.py --config-path "rolling_forecast_config.json" --data-name-list "CzeLan.csv" --strategy-args '{"horizon": 720}' --model-name "fuzzyformer.Fuzzyformer" --model-hyper-params '{"horizon": 720, "loss": "MAE", "lradj": "type1", "norm": true, "num_epochs": 20, "patience": 5, "seq_len": 512,"batch_size": 32, "dropout": 0.1, "fc_dropout": 0.1,  "patch_len":64, "n_rule":16,"e_layers": 1, "lr": 1e-2}' --deterministic "full" --gpus 0 --num-workers 0 --timeout 60000 --save-path "CzeLan/Fuzzyformer"
