@@ -13,9 +13,7 @@ class Projector(nn.Module):
     Paper link: https://openreview.net/pdf?id=ucNDIDRNjjv
     """
 
-    def __init__(
-        self, enc_in, seq_len, hidden_dims, hidden_layers, output_dim, kernel_size=3
-    ):
+    def __init__(self, enc_in, seq_len, hidden_dims, hidden_layers, output_dim, kernel_size=3):
         super(Projector, self).__init__()
 
         padding = 1 if torch.__version__ >= "1.5.0" else 2
@@ -94,10 +92,7 @@ class Nonstationary_Transformer(nn.Module):
             norm_layer=torch.nn.LayerNorm(configs.d_model),
         )
         # Decoder
-        if (
-            self.task_name == "long_term_forecast"
-            or self.task_name == "short_term_forecast"
-        ):
+        if self.task_name == "long_term_forecast" or self.task_name == "short_term_forecast":
             self.dec_embedding = DataEmbedding(
                 configs.dec_in,
                 configs.d_model,
@@ -145,9 +140,7 @@ class Nonstationary_Transformer(nn.Module):
         if self.task_name == "classification":
             self.act = F.gelu
             self.dropout = nn.Dropout(configs.dropout)
-            self.projection = nn.Linear(
-                configs.d_model * configs.seq_len, configs.num_class
-            )
+            self.projection = nn.Linear(configs.d_model * configs.seq_len, configs.num_class)
 
         self.tau_learner = Projector(
             enc_in=configs.enc_in,
@@ -170,9 +163,7 @@ class Nonstationary_Transformer(nn.Module):
         # Normalization
         mean_enc = x_enc.mean(1, keepdim=True).detach()  # B x 1 x E
         x_enc = x_enc - mean_enc
-        std_enc = torch.sqrt(
-            torch.var(x_enc, dim=1, keepdim=True, unbiased=False) + 1e-5
-        ).detach()  # B x 1 x E
+        std_enc = torch.sqrt(torch.var(x_enc, dim=1, keepdim=True, unbiased=False) + 1e-5).detach()  # B x 1 x E
         x_enc = x_enc / std_enc
         # B x S x E, B x 1 x E -> B x 1, positive scalar
         tau = self.tau_learner(x_raw, std_enc).exp()
@@ -195,9 +186,7 @@ class Nonstationary_Transformer(nn.Module):
         enc_out, attns = self.encoder(enc_out, attn_mask=None, tau=tau, delta=delta)
 
         dec_out = self.dec_embedding(x_dec_new, x_mark_dec)
-        dec_out = self.decoder(
-            dec_out, enc_out, x_mask=None, cross_mask=None, tau=tau, delta=delta
-        )
+        dec_out = self.decoder(dec_out, enc_out, x_mask=None, cross_mask=None, tau=tau, delta=delta)
         dec_out = dec_out * std_enc + mean_enc
         return dec_out
 
@@ -209,9 +198,7 @@ class Nonstationary_Transformer(nn.Module):
         mean_enc = mean_enc.unsqueeze(1).detach()
         x_enc = x_enc - mean_enc
         x_enc = x_enc.masked_fill(mask == 0, 0)
-        std_enc = torch.sqrt(
-            torch.sum(x_enc * x_enc, dim=1) / torch.sum(mask == 1, dim=1) + 1e-5
-        )
+        std_enc = torch.sqrt(torch.sum(x_enc * x_enc, dim=1) / torch.sum(mask == 1, dim=1) + 1e-5)
         std_enc = std_enc.unsqueeze(1).detach()
         x_enc /= std_enc
         # B x S x E, B x 1 x E -> B x 1, positive scalar
@@ -232,9 +219,7 @@ class Nonstationary_Transformer(nn.Module):
         # Normalization
         mean_enc = x_enc.mean(1, keepdim=True).detach()  # B x 1 x E
         x_enc = x_enc - mean_enc
-        std_enc = torch.sqrt(
-            torch.var(x_enc, dim=1, keepdim=True, unbiased=False) + 1e-5
-        ).detach()  # B x 1 x E
+        std_enc = torch.sqrt(torch.var(x_enc, dim=1, keepdim=True, unbiased=False) + 1e-5).detach()  # B x 1 x E
         x_enc = x_enc / std_enc
         # B x S x E, B x 1 x E -> B x 1, positive scalar
         tau = self.tau_learner(x_raw, std_enc).exp()
@@ -265,9 +250,7 @@ class Nonstationary_Transformer(nn.Module):
         enc_out, attns = self.encoder(enc_out, attn_mask=None, tau=tau, delta=delta)
 
         # Output
-        output = self.act(
-            enc_out
-        )  # the output transformer encoder/decoder embeddings don't include non-linearity
+        output = self.act(enc_out)  # the output transformer encoder/decoder embeddings don't include non-linearity
         output = self.dropout(output)
         output = output * x_mark_enc.unsqueeze(-1)  # zero-out padding embeddings
         # (batch_size, seq_length * d_model)
@@ -277,10 +260,7 @@ class Nonstationary_Transformer(nn.Module):
         return output
 
     def forward(self, x_enc, x_mark_enc, x_dec, x_mark_dec, mask=None):
-        if (
-            self.task_name == "long_term_forecast"
-            or self.task_name == "short_term_forecast"
-        ):
+        if self.task_name == "long_term_forecast" or self.task_name == "short_term_forecast":
             dec_out = self.forecast(x_enc, x_mark_enc, x_dec, x_mark_dec)
             return dec_out[:, -self.pred_len :, :]  # [B, L, D]
         if self.task_name == "imputation":

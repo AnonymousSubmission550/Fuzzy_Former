@@ -1,9 +1,7 @@
 from typing import Type, Dict
-
 import torch
 import torch.nn as nn
 from torch import optim
-
 from ts_benchmark.baselines.deep_forecasting_model_base import DeepForecastingModelBase
 
 # model hyper params
@@ -81,19 +79,12 @@ class TransformerAdapter(DeepForecastingModelBase):
     def _process(self, input, target, input_mark, target_mark):
         # decoder input
         dec_input = torch.zeros_like(target[:, -self.config.horizon :, :]).float()
-        dec_input = (
-            torch.cat([target[:, : self.config.label_len, :], dec_input], dim=1)
-            .float()
-            .to(input.device)
-        )
+        dec_input = torch.cat([target[:, : self.config.label_len, :], dec_input], dim=1).float().to(input.device)
         output = self.model(input, input_mark, dec_input, target_mark)
-
         return {"output": output}
 
 
-def generate_model_factory(
-    model_name: str, model_class: type, required_args: dict
-) -> Dict:
+def generate_model_factory(model_name: str, model_class: type, required_args: dict) -> Dict:
     """
     Generate model factory information for creating Transformer Adapters model adapters.
 

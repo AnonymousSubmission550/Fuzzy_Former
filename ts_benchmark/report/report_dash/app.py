@@ -4,13 +4,11 @@ from __future__ import absolute_import
 
 import logging
 from typing import Union, List, Dict, NoReturn
-
 import dash
 import dash_bootstrap_components as dbc
 import pandas as pd
 from dash import html
 from flask import Flask, redirect
-
 from ts_benchmark.evaluation.strategy.constants import FieldNames
 from ts_benchmark.recording import load_record_data
 from ts_benchmark.report.report_dash.memory import READONLY_MEMORY
@@ -33,9 +31,7 @@ def report(report_config: Dict) -> NoReturn:
         raise ValueError("No log files to report")
 
     log_data = (
-        log_files
-        if isinstance(log_files, pd.DataFrame)
-        else load_record_data(log_files, drop_columns=ARTIFACT_COLUMNS)
+        log_files if isinstance(log_files, pd.DataFrame) else load_record_data(log_files, drop_columns=ARTIFACT_COLUMNS)
     )
 
     log_data = log_data.drop(columns=ARTIFACT_COLUMNS, errors="ignore")

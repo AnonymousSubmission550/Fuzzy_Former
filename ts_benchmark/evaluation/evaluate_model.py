@@ -65,16 +65,8 @@ class EvalResult:
         :return: A generator of evaluation result DataFrames.
         """
         collector = self.strategy.get_collector()
-        min_interval = (
-            0 if len(self.result_list) < 100 else 0.1
-        )  # improves visual effect
-        for i, result in enumerate(
-            tqdm.tqdm(
-                self.result_list,
-                desc=f"collecting {self.model_factory.model_name}",
-                mininterval=min_interval,
-            )
-        ):
+        min_interval = 0 if len(self.result_list) < 100 else 0.1  # improves visual effect
+        for i, result in enumerate(self.result_list):
             collector.add(
                 _safe_execute(
                     result.result,
@@ -86,22 +78,16 @@ class EvalResult:
                 )
             )
             if collector.get_size() > 100000:
-                result_df = build_result_df(
-                    collector.collect(), self.model_factory, self.strategy
-                )
+                result_df = build_result_df(collector.collect(), self.model_factory, self.strategy)
                 yield result_df
                 collector.reset()
 
         if collector.get_size() > 0:
-            result_df = build_result_df(
-                collector.collect(), self.model_factory, self.strategy
-            )
+            result_df = build_result_df(collector.collect(), self.model_factory, self.strategy)
             yield result_df
 
 
-def eval_model(
-    model_factory: ModelFactory, series_list: list, evaluation_config: dict
-) -> EvalResult:
+def eval_model(model_factory: ModelFactory, series_list: list, evaluation_config: dict) -> EvalResult:
     """
     Evaluate the performance of the model on time series data.
     Evaluate the model based on the provided model factory, time series list, and evaluation configuration, and return the DataFrame of the evaluation results.
@@ -123,23 +109,12 @@ def eval_model(
     elif isinstance(metric, (str, dict)):
         metric = [metric]
 
-    metric = [
-        {"name": metric_info} if isinstance(metric_info, str) else metric_info
-        for metric_info in metric
-    ]
+    metric = [{"name": metric_info} if isinstance(metric_info, str) else metric_info for metric_info in metric]
 
     # Check if the evaluation indicators are legal
-    invalid_metrics = [
-        m.get("name")
-        for m in metric
-        if m.get("name") not in strategy_class.accepted_metrics()
-    ]
+    invalid_metrics = [m.get("name") for m in metric if m.get("name") not in strategy_class.accepted_metrics()]
     if invalid_metrics:
-        raise RuntimeError(
-            "The evaluation index to be evaluated does not exist: {}".format(
-                invalid_metrics
-            )
-        )
+        raise RuntimeError("The evaluation index to be evaluated does not exist: {}".format(invalid_metrics))
 
     # Create an evaluator instance
     evaluator = Evaluator(metric)
@@ -149,20 +124,14 @@ def eval_model(
 
     eval_backend = ParallelBackend()
     result_list = []
-    for series_name in tqdm.tqdm(
-        series_list, desc=f"scheduling {model_factory.model_name}"
-    ):
+    for series_name in series_list:
         # TODO: refactor data model to optimize communication cost in parallel mode
-        result_list.append(
-            eval_backend.schedule(strategy.execute, (series_name, model_factory))
-        )
+        result_list.append(eval_backend.schedule(strategy.execute, (series_name, model_factory)))
 
     return EvalResult(strategy, result_list, model_factory, series_list)
 
 
-def build_result_df(
-    result_list: List, model_factory: ModelFactory, strategy: Strategy
-) -> pd.DataFrame:
+def build_result_df(result_list: List, model_factory: ModelFactory, strategy: Strategy) -> pd.DataFrame:
     result_df = pd.DataFrame(result_list, columns=strategy.field_names)
     if FieldNames.MODEL_PARAMS not in result_df.columns:
         # allow models to do hyper-param search and return independent model_params for each search
@@ -176,9 +145,5 @@ def build_result_df(
 
     missing_fields = set(FieldNames.all_fields()) - set(result_df.columns)
     if missing_fields:
-        raise ValueError(
-            "These required fields are missing in the result df: {}".format(
-                missing_fields
-            )
-        )
+        raise ValueError("These required fields are missing in the result df: {}".format(missing_fields))
     return result_df

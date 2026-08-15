@@ -2,8 +2,6 @@ import math
 import torch
 import torch.nn as nn
 
-# from data_provider.data_factory import data_provider
-
 
 class FourierFilter(nn.Module):
     """

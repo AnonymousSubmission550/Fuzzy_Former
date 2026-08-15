@@ -491,7 +491,3 @@ if __name__ == "__main__":
             print(f"{i}-th task fails after timeout")
 
     backend.close()
-    # time.sleep(100)
-    # time.sleep(1)
-    # pool.wait()
-    # pool.close()

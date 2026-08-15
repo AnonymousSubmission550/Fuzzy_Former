@@ -76,21 +76,18 @@ def decompress_gz(data: bytes) -> Dict[str, str]:
 def compress(data: Dict[str, str], method: str = "gz") -> bytes:
     if method != "gz":
         compress_gzip(data)
-        # raise NotImplementedError("Only 'gz' method is supported by now")
     return compress_gz(data)
 
 
 def decompress(data: bytes, method: str = "gz") -> Dict[str, str]:
     if method != "gz":
         decompress_gzip(data)
-        # raise NotImplementedError("Only 'gz' method is supported by now")
     return decompress_gz(data)
 
 
 def get_compress_file_ext(method: str) -> str:
     if method != "gz":
         return "gzip"
-        # raise NotImplementedError("Only 'gz' method is supported by now")
     return "tar.gz"
 
 

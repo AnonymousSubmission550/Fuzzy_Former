@@ -36,9 +36,7 @@ class Crossformer(nn.Module):
         self.pad_in_len = ceil(1.0 * configs.seq_len / self.seg_len) * self.seg_len
         self.pad_out_len = ceil(1.0 * configs.pred_len / self.seg_len) * self.seg_len
         self.in_seg_num = self.pad_in_len // self.seg_len
-        self.out_seg_num = ceil(
-            self.in_seg_num / (self.win_size ** (configs.e_layers - 1))
-        )
+        self.out_seg_num = ceil(self.in_seg_num / (self.win_size ** (configs.e_layers - 1)))
         self.head_nf = configs.d_model * self.out_seg_num
 
         # Embedding
@@ -49,9 +47,7 @@ class Crossformer(nn.Module):
             self.pad_in_len - configs.seq_len,
             0,
         )
-        self.enc_pos_embedding = nn.Parameter(
-            torch.randn(1, configs.enc_in, self.in_seg_num, configs.d_model)
-        )
+        self.enc_pos_embedding = nn.Parameter(torch.randn(1, configs.enc_in, self.in_seg_num, configs.d_model))
         self.pre_norm = nn.LayerNorm(configs.d_model)
 
         # Encoder
@@ -59,17 +55,13 @@ class Crossformer(nn.Module):
             [
                 scale_block(
                     configs,
-                    1 if l is 0 else self.win_size,
+                    1 if l == 0 else self.win_size,
                     configs.d_model,
                     configs.n_heads,
                     configs.d_ff,
                     1,
                     configs.dropout,
-                    (
-                        self.in_seg_num
-                        if l is 0
-                        else ceil(self.in_seg_num / self.win_size**l)
-                    ),
+                    (self.in_seg_num if l == 0 else ceil(self.in_seg_num / self.win_size**l)),
                     configs.factor,
                 )
                 for l in range(configs.e_layers)
@@ -77,9 +69,7 @@ class Crossformer(nn.Module):
         )
         # Decoder
         self.dec_pos_embedding = nn.Parameter(
-            torch.randn(
-                1, configs.enc_in, (self.pad_out_len // self.seg_len), configs.d_model
-            )
+            torch.randn(1, configs.enc_in, (self.pad_out_len // self.seg_len), configs.d_model)
         )
 
         self.decoder = Decoder(
@@ -108,7 +98,6 @@ class Crossformer(nn.Module):
                     configs.d_model,
                     configs.d_ff,
                     dropout=configs.dropout,
-                    # activation=configs.activation,
                 )
                 for l in range(configs.e_layers + 1)
             ],
@@ -123,16 +112,12 @@ class Crossformer(nn.Module):
         elif self.task_name == "classification":
             self.flatten = nn.Flatten(start_dim=-2)
             self.dropout = nn.Dropout(configs.dropout)
-            self.projection = nn.Linear(
-                self.head_nf * configs.enc_in, configs.num_class
-            )
+            self.projection = nn.Linear(self.head_nf * configs.enc_in, configs.num_class)
 
     def forecast(self, x_enc, x_mark_enc, x_dec, x_mark_dec):
         # embedding
         x_enc, n_vars = self.enc_value_embedding(x_enc.permute(0, 2, 1))
-        x_enc = rearrange(
-            x_enc, "(b d) seg_num d_model -> b d seg_num d_model", d=n_vars
-        )
+        x_enc = rearrange(x_enc, "(b d) seg_num d_model -> b d seg_num d_model", d=n_vars)
         x_enc += self.enc_pos_embedding
         x_enc = self.pre_norm(x_enc)
         enc_out, attns = self.encoder(x_enc)
@@ -148,9 +133,7 @@ class Crossformer(nn.Module):
     def imputation(self, x_enc, x_mark_enc, x_dec, x_mark_dec, mask):
         # embedding
         x_enc, n_vars = self.enc_value_embedding(x_enc.permute(0, 2, 1))
-        x_enc = rearrange(
-            x_enc, "(b d) seg_num d_model -> b d seg_num d_model", d=n_vars
-        )
+        x_enc = rearrange(x_enc, "(b d) seg_num d_model -> b d seg_num d_model", d=n_vars)
         x_enc += self.enc_pos_embedding
         x_enc = self.pre_norm(x_enc)
         enc_out, attns = self.encoder(x_enc)
@@ -162,9 +145,7 @@ class Crossformer(nn.Module):
     def anomaly_detection(self, x_enc):
         # embedding
         x_enc, n_vars = self.enc_value_embedding(x_enc.permute(0, 2, 1))
-        x_enc = rearrange(
-            x_enc, "(b d) seg_num d_model -> b d seg_num d_model", d=n_vars
-        )
+        x_enc = rearrange(x_enc, "(b d) seg_num d_model -> b d seg_num d_model", d=n_vars)
         x_enc += self.enc_pos_embedding
         x_enc = self.pre_norm(x_enc)
         enc_out, attns = self.encoder(x_enc)
@@ -176,9 +157,7 @@ class Crossformer(nn.Module):
         # embedding
         x_enc, n_vars = self.enc_value_embedding(x_enc.permute(0, 2, 1))
 
-        x_enc = rearrange(
-            x_enc, "(b d) seg_num d_model -> b d seg_num d_model", d=n_vars
-        )
+        x_enc = rearrange(x_enc, "(b d) seg_num d_model -> b d seg_num d_model", d=n_vars)
         x_enc += self.enc_pos_embedding
         x_enc = self.pre_norm(x_enc)
         enc_out, attns = self.encoder(x_enc)
@@ -190,10 +169,7 @@ class Crossformer(nn.Module):
         return output
 
     def forward(self, x_enc, x_mark_enc, x_dec, x_mark_dec, mask=None):
-        if (
-            self.task_name == "long_term_forecast"
-            or self.task_name == "short_term_forecast"
-        ):
+        if self.task_name == "long_term_forecast" or self.task_name == "short_term_forecast":
             dec_out = self.forecast(x_enc, x_mark_enc, x_dec, x_mark_dec)
             return dec_out[:, -self.pred_len :, :]  # [B, L, D]
         if self.task_name == "imputation":

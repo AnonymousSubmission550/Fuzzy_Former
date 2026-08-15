@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
 from typing import Tuple
-
 import numpy as np
 import pandas as pd
 import torch
 from torch.utils.data import DataLoader
-
 from ts_benchmark.baselines.time_series_library.utils.timefeatures import (
     time_features,
 )
 from ts_benchmark.utils.data_processing import split_time
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def adjust_learning_rate(optimizer, epoch, args):
-    # lr = args.learning_rate * (0.2 ** (epoch // 2))
     if args.lradj == "type1":
         lr_adjust = {epoch: args.lr * (0.5 ** ((epoch - 1) // 1))}
     elif args.lradj == "type2":
@@ -26,7 +26,7 @@ def adjust_learning_rate(optimizer, epoch, args):
         lr = lr_adjust[epoch]
         for param_group in optimizer.param_groups:
             param_group["lr"] = lr
-        print("Updating learning rate to {}".format(lr))
+        logger.debug(f"Updating learning rate to {lr}")
 
 
 class EarlyStopping:
@@ -44,17 +44,18 @@ class EarlyStopping:
         if self.best_score is None:
             self.best_score = score
             improved = True
-            print(f"Validation loss decreased ({self.val_loss_min:.6f} --> {val_loss:.6f}).  Saving model ...")
+            logger.info(f"Validation loss decreased ({self.val_loss_min:.6f} --> {val_loss:.6f}).  Saving model ...")
             self.val_loss_min = val_loss
         elif score < self.best_score + self.delta:
             self.counter += 1
-            print(f"EarlyStopping counter: {self.counter} out of {self.patience}")
+            logger.info(f"Validation loss increased ({val_loss:.6f})")
+            logger.info(f"EarlyStopping counter: {self.counter} out of {self.patience}")
             if self.counter >= self.patience:
                 self.early_stop = True
         else:
             self.best_score = score
             improved = True
-            print(f"Validation loss decreased ({self.val_loss_min:.6f} --> {val_loss:.6f}).  Saving model ...")
+            logger.info(f"Validation loss decreased ({self.val_loss_min:.6f} --> {val_loss:.6f}).  Saving model ...")
             self.val_loss_min = val_loss
             self.counter = 0
         return improved

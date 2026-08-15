@@ -2,11 +2,12 @@
 import itertools
 import time
 from typing import List, Optional, Tuple, Any, Dict
-
+import os
 import numpy as np
 import pandas as pd
+import json
+import matplotlib.pyplot as plt
 from numpy.lib.stride_tricks import sliding_window_view
-
 from ts_benchmark.evaluation.metrics import regression_metrics
 from ts_benchmark.evaluation.strategy.constants import FieldNames
 from ts_benchmark.evaluation.strategy.forecasting import ForecastingStrategy
@@ -22,35 +23,34 @@ class RollingForecastEvalBatchMaker:
         series: pd.DataFrame,
         index_list: List[int],
         covariates: Optional[dict] = None,
+        snr_db: Optional[float] = None,
     ):
         self.series = series
         self.index_list = index_list
         self.current_sample_count = 0
         self.covariates = covariates
+        self.snr_db = snr_db
+
+    @staticmethod
+    def _add_snr_noise(signal_batch: np.ndarray, snr_db: float) -> np.ndarray:
+        signal_power = np.var(signal_batch, axis=1, keepdims=True)
+        signal_power = np.where(signal_power == 0, 1e-8, signal_power)
+        noise_power = signal_power / (10 ** (snr_db / 10))
+        noise = np.random.normal(0, np.sqrt(noise_power), size=signal_batch.shape)
+        return signal_batch + noise
 
     def make_batch_predict(self, batch_size: int, win_size: int) -> dict:
         """
         Return a batch of data with index and column to be used for batch prediction.
-
-        :param batch_size: The size of batch.
-        :param win_size: The length of data used for prediction.
-        :return: a batch of data and its time stamps.
         """
-        index_list = self.index_list[
-            self.current_sample_count : self.current_sample_count + batch_size
-        ]
+        index_list = self.index_list[self.current_sample_count : self.current_sample_count + batch_size]
         series = self.series.values
-        predict_batch = self._make_batch_data(
-            series, np.array(index_list) - win_size, win_size
-        )
-
+        predict_batch = self._make_batch_data(series, np.array(index_list) - win_size, win_size)
+        if self.snr_db is not None:
+            predict_batch = self._add_snr_noise(predict_batch, self.snr_db)
         indexes = self.series.index
-        time_stamps_batch = self._make_batch_data(
-            indexes, np.array(index_list) - win_size, win_size
-        )
-        covariates_batch = self._make_batch_covariates(
-            np.array(index_list) - win_size, win_size
-        )
+        time_stamps_batch = self._make_batch_data(indexes, np.array(index_list) - win_size, win_size)
+        covariates_batch = self._make_batch_covariates(np.array(index_list) - win_size, win_size)
         self.current_sample_count += len(index_list)
         return {
             "input": predict_batch,
@@ -67,9 +67,7 @@ class RollingForecastEvalBatchMaker:
         """
         series = self.series.values
         test_batch = self._make_batch_data(series, np.array(self.index_list), horizon)
-        covariates_batch = self._make_batch_covariates(
-            np.array(self.index_list), horizon
-        )
+        covariates_batch = self._make_batch_covariates(np.array(self.index_list), horizon)
         return {
             "target": test_batch,
             "covariates": covariates_batch,
@@ -86,15 +84,11 @@ class RollingForecastEvalBatchMaker:
         covariates = {} if self.covariates is None else self.covariates
         covariates_batch = {}
         if covariates.get("exog") is not None:
-            covariates_batch["exog"] = self._make_batch_data(
-                self.covariates["exog"], index_list, win_size
-            )
+            covariates_batch["exog"] = self._make_batch_data(self.covariates["exog"], index_list, win_size)
         return covariates_batch
 
     @staticmethod
-    def _make_batch_data(
-        data: Any, index_list: np.ndarray, win_size: int
-    ) -> np.ndarray:
+    def _make_batch_data(data: Any, index_list: np.ndarray, win_size: int) -> np.ndarray:
         """
         Create a batch of data
 
@@ -177,12 +171,11 @@ class RollingForecast(ForecastingStrategy):
         "num_rollings",
         "save_true_pred",
         "target_channel",
+        "snr_db",
     ]
 
     @staticmethod
-    def _get_index(
-        train_length: int, test_length: int, horizon: int, stride: int
-    ) -> List[int]:
+    def _get_index(train_length: int, test_length: int, horizon: int, stride: int) -> List[int]:
         """
         Get the index list of the rolling windows.
 
@@ -217,17 +210,11 @@ class RollingForecast(ForecastingStrategy):
         train_length = int(tv_ratio * data_len)
         test_length = data_len - train_length
         if train_length <= 0 or test_length <= 0:
-            raise ValueError(
-                "The length of training or testing data is less than or equal to 0"
-            )
+            raise ValueError("The length of training or testing data is less than or equal to 0")
         return train_length, test_length
 
     def _execute(
-        self,
-        series: pd.DataFrame,
-        meta_info: Optional[pd.Series],
-        model_factory: ModelFactory,
-        series_name: str,
+        self, series: pd.DataFrame, meta_info: Optional[pd.Series], model_factory: ModelFactory, series_name: str
     ) -> List:
         """
         The entry function of execution pipeline of forecasting tasks
@@ -245,11 +232,7 @@ class RollingForecast(ForecastingStrategy):
             return self._eval_batch(series, meta_info, model, series_name)
 
     def _eval_sample(
-        self,
-        series: pd.DataFrame,
-        meta_info: Optional[pd.Series],
-        model: ModelBase,
-        series_name: str,
+        self, series: pd.DataFrame, meta_info: Optional[pd.Series], model: ModelBase, series_name: str
     ) -> List:
         """
         The sample execution pipeline of forecasting tasks.
@@ -264,17 +247,13 @@ class RollingForecast(ForecastingStrategy):
         stride = self._get_scalar_config_value("stride", series_name)
         horizon = self._get_scalar_config_value("horizon", series_name)
         num_rollings = self._get_scalar_config_value("num_rollings", series_name)
-        train_ratio_in_tv = self._get_scalar_config_value(
-            "train_ratio_in_tv", series_name
-        )
+        train_ratio_in_tv = self._get_scalar_config_value("train_ratio_in_tv", series_name)
         tv_ratio = self._get_scalar_config_value("tv_ratio", series_name)
 
         train_length, test_length = self._get_split_lens(series, meta_info, tv_ratio)
         train_valid_data, test_data = split_time(series, train_length)
 
-        target_train_valid_data, exog_data = split_channel(
-            train_valid_data, target_channel
-        )
+        target_train_valid_data, exog_data = split_channel(train_valid_data, target_channel)
         covariates_train = {}
         covariates_train["exog"] = exog_data
 
@@ -302,35 +281,25 @@ class RollingForecast(ForecastingStrategy):
             covariates_forecast["exog"] = exog_train
 
             start_inference_time = time.time()
-            predict = model.forecast(
-                horizon, target_train, covariates=covariates_forecast
-            )
+            predict = model.forecast(horizon, target_train, covariates=covariates_forecast)
             end_inference_time = time.time()
             total_inference_time += end_inference_time - start_inference_time
 
             single_series_result = self.evaluator.evaluate(
                 test.to_numpy(), predict, eval_scaler, target_train_valid_data.values
             )
-            inference_data = pd.DataFrame(
-                predict, columns=test.columns, index=test.index
-            )
+            inference_data = pd.DataFrame(predict, columns=test.columns, index=test.index)
 
             all_rolling_actual.append(test)
             all_rolling_predict.append(inference_data)
             all_test_results.append(single_series_result)
 
-        average_inference_time = float(total_inference_time) / min(
-            len(index_list), num_rollings
-        )
+        average_inference_time = float(total_inference_time) / min(len(index_list), num_rollings)
         single_series_results = np.mean(np.stack(all_test_results), axis=0).tolist()
 
         save_true_pred = self._get_scalar_config_value("save_true_pred", series_name)
-        actual_data_encoded = (
-            self._encode_data(all_rolling_actual) if save_true_pred else np.nan
-        )
-        inference_data_encoded = (
-            self._encode_data(all_rolling_predict) if save_true_pred else np.nan
-        )
+        actual_data_encoded = self._encode_data(all_rolling_actual) if save_true_pred else np.nan
+        inference_data_encoded = self._encode_data(all_rolling_predict) if save_true_pred else np.nan
 
         single_series_results += [
             series_name,
@@ -343,15 +312,10 @@ class RollingForecast(ForecastingStrategy):
         return single_series_results
 
     def _eval_batch(
-        self,
-        series: pd.DataFrame,
-        meta_info: Optional[pd.Series],
-        model: ModelBase,
-        series_name: str,
+        self, series: pd.DataFrame, meta_info: Optional[pd.Series], model: ModelBase, series_name: str
     ) -> List:
         """
         The batch execution pipeline of forecasting tasks.
-
         :param series: Target series to evaluate.
         :param meta_info: The corresponding meta-info.
         :param model: The model used for prediction.
@@ -362,23 +326,16 @@ class RollingForecast(ForecastingStrategy):
         stride = self._get_scalar_config_value("stride", series_name)
         horizon = self._get_scalar_config_value("horizon", series_name)
         num_rollings = self._get_scalar_config_value("num_rollings", series_name)
-
-        train_ratio_in_tv = self._get_scalar_config_value(
-            "train_ratio_in_tv", series_name
-        )
+        train_ratio_in_tv = self._get_scalar_config_value("train_ratio_in_tv", series_name)
         tv_ratio = self._get_scalar_config_value("tv_ratio", series_name)
-
+        snr_db = self._get_scalar_config_value("snr_db", series_name)
         train_length, test_length = self._get_split_lens(series, meta_info, tv_ratio)
         train_valid_data, test_data = split_time(series, train_length)
-
-        target_train_valid_data, exog_train_valid_data = split_channel(
-            train_valid_data, target_channel
-        )
+        target_train_valid_data, exog_train_valid_data = split_channel(train_valid_data, target_channel)
         target4batch, exog_data4batch = split_channel(series, target_channel)
         covariates_train, covariates4batch = {}, {}
         covariates_train["exog"] = exog_train_valid_data
         covariates4batch["exog"] = exog_data4batch
-
         start_fit_time = time.time()
         fit_method = model.forecast_fit if hasattr(model, "forecast_fit") else model.fit
         fit_method(
@@ -387,18 +344,10 @@ class RollingForecast(ForecastingStrategy):
             train_ratio_in_tv=train_ratio_in_tv,
         )
         end_fit_time = time.time()
-
         eval_scaler = self._get_eval_scaler(target_train_valid_data, train_ratio_in_tv)
-
         index_list = self._get_index(train_length, test_length, horizon, stride)
         index_list = index_list[:num_rollings]
-
-        batch_maker = RollingForecastEvalBatchMaker(
-            target4batch,
-            index_list,
-            covariates4batch,
-        )
-
+        batch_maker = RollingForecastEvalBatchMaker(target4batch, index_list, covariates4batch, snr_db=snr_db)
         all_predicts = []
         total_inference_time = 0
         predict_batch_maker = RollingForecastPredictBatchMaker(batch_maker)
@@ -413,7 +362,6 @@ class RollingForecast(ForecastingStrategy):
         targets = batch_maker.make_batch_eval(horizon)["target"]
         if len(targets) != len(all_predicts):
             raise RuntimeError("Predictions' len don't equal targets' len!")
-
         all_test_results = []
         for predicts, target in zip(all_predicts, targets):
             single_series_results = self.evaluator.evaluate(
@@ -424,17 +372,61 @@ class RollingForecast(ForecastingStrategy):
             )
             all_test_results.append(single_series_results)
         single_series_results = np.mean(np.stack(all_test_results), axis=0).tolist()
-
-        average_inference_time = float(total_inference_time) / min(
-            len(index_list), num_rollings
-        )
-
+        average_inference_time = float(total_inference_time) / min(len(index_list), num_rollings)
         save_true_pred = self._get_scalar_config_value("save_true_pred", series_name)
-        actual_data_encoded = self._encode_data(targets) if save_true_pred else np.nan
-        inference_data_encoded = (
-            self._encode_data(all_predicts) if save_true_pred else np.nan
-        )
-
+        actual_data_encoded = np.nan
+        inference_data_encoded = np.nan
+        ## add
+        if save_true_pred:
+            save_dir = getattr(model.config, "log_dir", "logs")
+            os.makedirs(save_dir, exist_ok=True)
+            model_info_path = os.path.join(save_dir, "args.json")
+            with open(model_info_path, "r") as f:
+                args_info = json.load(f)
+            hyperparams_str = args_info["model_hyper_params"][0]
+            hyperparams = json.loads(hyperparams_str)
+            seq_len = hyperparams["seq_len"]
+            model_name = model.model_name
+            data_name = series_name.rsplit(".", 1)[0]
+            horizon = self._get_scalar_config_value("horizon", series_name)
+            save_dir = f"./result/data/{data_name}"
+            os.makedirs(save_dir, exist_ok=True)
+            timestamp = time.strftime("%m%d-%H%M%S")
+            targets_file_name = f"T-{model_name}-{data_name}-{seq_len}-{horizon}-{timestamp}.npy"
+            targets_file_path = os.path.join(save_dir, targets_file_name)
+            predicts_file_name = f"P-{model_name}-{data_name}-{seq_len}-{horizon}-{timestamp}.npy"
+            predicts_file_path = os.path.join(save_dir, predicts_file_name)
+            self.save_array(targets_file_path, targets)
+            self.save_array(predicts_file_path, all_predicts)
+        plot_flag = False
+        plot_dim = 0
+        if plot_flag:
+            save_dir = getattr(model.config, "log_dir", "logs")
+            os.makedirs(save_dir, exist_ok=True)
+            model_info_path = os.path.join(save_dir, "args.json")
+            with open(model_info_path, "r") as f:
+                args_info = json.load(f)
+            hyperparams_str = args_info["model_hyper_params"][0]
+            hyperparams = json.loads(hyperparams_str)
+            seq_len = hyperparams["seq_len"]
+            model_name = model.model_name
+            data_name = series_name.rsplit(".", 1)[0]
+            horizon = self._get_scalar_config_value("horizon", series_name)
+            save_dir = "./result/pdf"
+            os.makedirs(save_dir, exist_ok=True)
+            timestamp = time.strftime("%m%d-%H%M%S")
+            targets_file_name = f"{model_name}-{data_name}-{seq_len}-{horizon}-{plot_dim}"
+            save_path = os.path.join(save_dir, targets_file_name + ".pdf")
+            plt.figure(figsize=(8, 4))
+            plt.plot(targets[:, plot_dim, 0], label="Target")
+            plt.plot(all_predicts[:, plot_dim, 0], label="Prediction")
+            plt.legend()
+            plt.title("Prediction vs Target")
+            plt.xlabel("Time")
+            plt.ylabel("Value")
+            plt.savefig(save_path, format="pdf", bbox_inches="tight")
+            plt.close()
+        ## add_end
         single_series_results += [
             series_name,
             end_fit_time - start_fit_time,
@@ -459,3 +451,10 @@ class RollingForecast(ForecastingStrategy):
             FieldNames.INFERENCE_DATA,
             FieldNames.LOG_INFO,
         ]
+
+    def save_array(self, file_path, array, chunk_size=100_000):
+        size_in_bytes = array.nbytes
+        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+        np.save(file_path, array, allow_pickle=False)
+        print(f"Saved array to {file_path} (size {size_in_bytes/1e6:.2f} MB) using np.save")
+        return file_path

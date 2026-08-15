@@ -118,7 +118,6 @@ class FiLM(nn.Module):
         super(FiLM, self).__init__()
         self.task_name = configs.task_name
         self.configs = configs
-        # self.modes = configs.modes
         self.seq_len = configs.seq_len
         self.label_len = configs.label_len
         self.pred_len = configs.seq_len if configs.pred_len == 0 else configs.pred_len

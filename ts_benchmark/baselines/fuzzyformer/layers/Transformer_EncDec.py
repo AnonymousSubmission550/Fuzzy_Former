@@ -43,9 +43,6 @@ class EncoderLayer(nn.Module):
         x = self.norm1(x)
         new_x, attn = self.attention(x, x, x, attn_mask=attn_mask, tau=tau, delta=delta)
         y = x_o + new_x
-        # y = self.dropout(self.activation(self.conv1(y.transpose(-1, 1))))
-        # y = self.dropout(self.conv2(y).transpose(-1, 1))
-        # y = self.norm2(x + y)
         return y, attn
 
 

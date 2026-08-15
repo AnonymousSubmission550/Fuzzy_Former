@@ -65,9 +65,7 @@ def write_record_file(
     if compress_method is not None:
         buf = io.StringIO()
         result_df.to_csv(buf, index=False)
-        write_data = compress(
-            {os.path.basename(file_path): buf.getvalue()}, method=compress_method
-        )
+        write_data = compress({os.path.basename(file_path): buf.getvalue()}, method=compress_method)
         file_path = f"{file_path}.{get_compress_file_ext(compress_method)}"
 
         with open(file_path, "wb") as fh:
@@ -78,9 +76,7 @@ def write_record_file(
     return file_path
 
 
-def load_record_data(
-    record_files: List[str], drop_columns: Optional[List[str]] = None
-) -> pd.DataFrame:
+def load_record_data(record_files: List[str], drop_columns: Optional[List[str]] = None) -> pd.DataFrame:
     """
     Loads benchmarking records from multiple record files.
 
@@ -92,10 +88,7 @@ def load_record_data(
     :return: The loaded benchmarking records in DataFrame format.
     """
     record_files = itertools.chain.from_iterable(
-        [
-            [fn] if not os.path.isdir(fn) else find_record_files(fn)
-            for fn in record_files
-        ]
+        [[fn] if not os.path.isdir(fn) else find_record_files(fn) for fn in record_files]
     )
 
     ret = []
@@ -128,9 +121,7 @@ def find_record_files(directory: str) -> List[str]:
     return record_files
 
 
-def save_log(
-    result_df: pd.DataFrame, save_path, file_prefix: str, compress_method: str = "gz"
-) -> str:
+def save_log(result_df: pd.DataFrame, save_path, file_prefix: str, compress_method: str = "gz") -> str:
     """
     Save log data.
 
@@ -147,21 +138,12 @@ def save_log(
         for error in itertools.islice(error_itr, 3):
             logger.info(error)
         if any(error_itr):
-            logger.info(
-                "-------------More error messages can be found in the record files!-------------"
-            )
-
+            logger.info("-------------More error messages can be found in the record files!-------------")
     if save_path is not None:
-        result_path = (
-            os.path.join(ROOT_PATH, "result", save_path)
-            if not os.path.isabs(save_path)
-            else save_path
-        )
+        result_path = os.path.join(ROOT_PATH, "result", save_path) if not os.path.isabs(save_path) else save_path
     else:
         result_path = os.path.join(ROOT_PATH, "result")
     os.makedirs(result_path, exist_ok=True)
-
     record_filename = file_prefix + get_unique_file_suffix()
     file_path = os.path.join(result_path, record_filename)
-
     return write_record_file(result_df, file_path, compress_method)

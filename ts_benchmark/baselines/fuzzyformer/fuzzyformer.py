@@ -33,10 +33,8 @@ class Fuzzyformer(DeepForecastingModelBase):
         return FuzzyformerModel(self.config)
 
     def _process(self, input, target, input_mark, target_mark):
-        output, loss_importance = self.model(input)
+        output = self.model(input)
         out_loss = {"output": output}
-        if self.model.training:
-            out_loss["additional_loss"] = loss_importance
         return out_loss
 
     def _init_criterion_and_optimizer(self):

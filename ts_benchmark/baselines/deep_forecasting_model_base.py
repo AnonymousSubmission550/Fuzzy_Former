@@ -1,16 +1,17 @@
 import copy
 import math
 from typing import Optional, Tuple
-
 import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
 import logging
+import os
+import json
+import copy
 from sklearn.preprocessing import StandardScaler
 from torch import optim
 from torch.utils.data import DataLoader
-
 from ts_benchmark.baselines.utils import EarlyStopping, adjust_learning_rate
 from ts_benchmark.baselines.utils import (
     forecasting_data_provider,
@@ -19,9 +20,13 @@ from ts_benchmark.baselines.utils import (
 )
 from ts_benchmark.models.model_base import ModelBase, BatchMaker
 from ts_benchmark.utils.data_processing import split_time
+from thop import profile
+import torchprofile
+import time
+from copy import deepcopy
+from tqdm import tqdm
 
 logger = logging.getLogger(__name__)
-
 # Default hyper parameters
 DEFAULT_HYPER_PARAMS = {
     "use_amp": 0,
@@ -51,9 +56,6 @@ class Config:
             setattr(self, key, value)
 
         if hasattr(self, "horizon"):
-            logger.warning(
-                "The model parameter horizon is deprecated. Please use pred_len."
-            )
             setattr(self, "pred_len", self.horizon)
 
 
@@ -100,21 +102,44 @@ class DeepForecastingModelBase(ModelBase):
         """
         adjust_learning_rate(optimizer, epoch, config)
 
-    def save_checkpoint(self, model):
+    def save_checkpoint(self, model, save_file_flag=False):
         """
         Save the model checkpoint.
 
         This function saves the model's state dictionary (state_dict) to be used
         for restoring the model at a later time. A deep copy of the state_dict is returned.
+        Optionally, the checkpoint can be saved to a file based on the flag.
 
         Parameters:
         - model (torch.nn.Module): The current instance of the model being trained.
+        - save_file_flag (bool): Whether to save the checkpoint to a file. Default is True.
 
         Returns:
         - OrderedDict: A deep copy of the model's state_dict, which can be used to restore
-          the model's parameters in the future.
+        the model's parameters in the future.
         """
-        return copy.deepcopy(model.state_dict())
+        check_point = copy.deepcopy(model.state_dict())
+
+        if save_file_flag:
+            config_dir = getattr(self.config, "log_dir", "logs")
+            save_file = os.path.join(config_dir, "args.json")
+            with open(save_file, "r") as f:
+                loaded_args = json.load(f)
+            model_full = loaded_args["model_name"][0]
+            model_name = model_full.rsplit(".", 1)[-1]
+            data_full = loaded_args["data_name_list"][0]
+            data_name = data_full.rsplit(".", 1)[0]
+            hyper_params_str = loaded_args["model_hyper_params"][0]
+            hyper_params = json.loads(hyper_params_str)
+            seq_len = hyper_params["seq_len"]
+            pred_len = hyper_params["horizon"]
+            save_dir = "./check_point"
+            os.makedirs(save_dir, exist_ok=True)
+            filename = f"{model_name}_{data_name}_seq{seq_len}_pred{pred_len}.pth"
+            save_path = os.path.join(save_dir, filename)
+            torch.save(check_point, save_path)
+
+        return check_point
 
     def _init_criterion_and_optimizer(self):
         """
@@ -132,7 +157,6 @@ class DeepForecastingModelBase(ModelBase):
             criterion = nn.L1Loss()
         else:
             criterion = nn.HuberLoss(delta=0.5)
-
         optimizer = optim.Adam(self.model.parameters(), lr=self.config.lr)
         return criterion, optimizer
 
@@ -222,7 +246,7 @@ class DeepForecastingModelBase(ModelBase):
     def multi_forecasting_hyper_param_tune(self, train_data: pd.DataFrame):
         freq = pd.infer_freq(train_data.index)
         if freq == None:
-            raise ValueError("Irregular time intervals")
+            self.config.freq = "t"
         elif freq[0].lower() not in ["m", "w", "b", "d", "h", "t", "s"]:
             self.config.freq = "s"
         else:
@@ -273,10 +297,7 @@ class DeepForecastingModelBase(ModelBase):
         time_column_data = test.index
         data_colums = test.columns
         start = time_column_data[-1]
-        # padding_zero = [0] * (self.config.horizon + 1)
-        date = pd.date_range(
-            start=start, periods=self.config.horizon + 1, freq=self.config.freq.upper()
-        )
+        date = pd.date_range(start=start, periods=self.config.horizon + 1, freq=self.config.freq.upper())
         df = pd.DataFrame(columns=data_colums)
 
         df.iloc[: self.config.horizon + 1, :] = 0
@@ -287,9 +308,7 @@ class DeepForecastingModelBase(ModelBase):
         test = pd.concat([test, new_df])
         return test
 
-    def _padding_time_stamp_mark(
-        self, time_stamps_list: np.ndarray, padding_len: int
-    ) -> np.ndarray:
+    def _padding_time_stamp_mark(self, time_stamps_list: np.ndarray, padding_len: int) -> np.ndarray:
         """
         Padding time stamp mark for prediction.
 
@@ -307,15 +326,11 @@ class DeepForecastingModelBase(ModelBase):
             )
             padding_time_stamp.append(expand_time_stamp.to_numpy()[-padding_len:])
         padding_time_stamp = np.stack(padding_time_stamp)
-        whole_time_stamp = np.concatenate(
-            (time_stamps_list, padding_time_stamp), axis=1
-        )
+        whole_time_stamp = np.concatenate((time_stamps_list, padding_time_stamp), axis=1)
         padding_mark = get_time_mark(whole_time_stamp, 1, self.config.freq)
         return padding_mark
 
-    def validate(
-        self, valid_data_loader: DataLoader, series_dim: int, criterion: torch.nn.Module
-    ) -> float:
+    def validate(self, valid_data_loader: DataLoader, series_dim: int, criterion: torch.nn.Module) -> float:
         """
         Validates the model performance on the provided validation dataset.
         :param valid_data_loader: A PyTorch DataLoader for the validation dataset.
@@ -335,7 +350,6 @@ class DeepForecastingModelBase(ModelBase):
                     input_mark.to(device),
                     target_mark.to(device),
                 )
-
                 out_loss = self._process(input, target, input_mark, target_mark)
                 additional_loss = 0
                 output = out_loss["output"]
@@ -347,7 +361,6 @@ class DeepForecastingModelBase(ModelBase):
                 all_loss = criterion(output, target) + additional_loss
                 loss = all_loss.detach().cpu().numpy()
                 total_loss.append(loss)
-
         total_loss = np.mean(total_loss)
         self.model.train()
         return total_loss
@@ -382,28 +395,19 @@ class DeepForecastingModelBase(ModelBase):
             self.multi_forecasting_hyper_param_tune(train_valid_data)
 
         self.model = self._init_model()
-
         device_ids = np.arange(torch.cuda.device_count()).tolist()
         if len(device_ids) > 1 and self.config.parallel_strategy == "DP":
             self.model = nn.DataParallel(self.model, device_ids=device_ids)
-        print(
-            "----------------------------------------------------------",
-            self.model_name,
-        )
+        logger.info(f"--------------------------------------------------------------------{self.model_name}")
         config = self.config
-        train_data, valid_data = train_val_split(
-            train_valid_data, train_ratio_in_tv, config.seq_len
-        )
-
+        train_data, valid_data = train_val_split(train_valid_data, train_ratio_in_tv, config.seq_len)
         self.scaler.fit(train_data.values)
-
         if config.norm:
             train_data = pd.DataFrame(
                 self.scaler.transform(train_data.values),
                 columns=train_data.columns,
                 index=train_data.index,
             )
-
         if train_ratio_in_tv != 1:
             if config.norm:
                 valid_data = pd.DataFrame(
@@ -419,7 +423,6 @@ class DeepForecastingModelBase(ModelBase):
                 shuffle=True,
                 drop_last=False,
             )
-
         train_dataset, self.train_data_loader = forecasting_data_provider(
             train_data,
             config,
@@ -428,79 +431,92 @@ class DeepForecastingModelBase(ModelBase):
             shuffle=True,
             drop_last=train_drop_last,
         )
-
         # Define the loss function and optimizer
         criterion, optimizer = self._init_criterion_and_optimizer()
-
         if config.use_amp == 1:
             scaler = torch.cuda.amp.GradScaler()
-
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
         self.early_stopping = self._init_early_stopping()
         self.model.to(device)
-        total_params = sum(
-            p.numel() for p in self.model.parameters() if p.requires_grad
-        )
-
-        print(f"Total trainable parameters: {total_params}")
-
-        for epoch in range(config.num_epochs):
-            self.model.train()
-            # for input, target, input_mark, target_mark in train_data_loader:
-            for i, (input, target, input_mark, target_mark) in enumerate(
-                self.train_data_loader
-            ):
-                optimizer.zero_grad()
-                input, target, input_mark, target_mark = (
-                    input.to(device),
-                    target.to(device),
-                    input_mark.to(device),
-                    target_mark.to(device),
-                )
-                # decoder input
-                out_loss = self._process(input, target, input_mark, target_mark)
-                additional_loss = 0
-                output = out_loss["output"]
-                if "additional_loss" in out_loss:
-                    additional_loss = out_loss["additional_loss"]
-
-                target = target[:, -config.horizon :, :series_dim]
-                output = output[:, -config.horizon :, :series_dim]
-                output, target = self._post_process(output, target)
-                loss = criterion(output, target)
-
-                total_loss = loss + additional_loss
-
-                if config.use_amp == 1:
-                    scaler.scale(total_loss).backward()
-                    scaler.step(optimizer)
-                    scaler.update()
-                else:
-                    total_loss.backward()
-                    optimizer.step()
-
-                if self.config.lradj == "TST":
+        ## add
+        self.log_model_info(model=self.model, train_dataset=train_dataset, config=config, device="cuda")
+        start_time = time.time()
+        actual_epochs = 0
+        only_test = getattr(self.config, "only_test", False)
+        if only_test == True:
+            model_name = self.model_name
+            data_name = "ETTh1"
+            seq_len = config.seq_len
+            pred_len = config.pred_len
+            save_path = f"check_point/snr_use/{model_name}_{data_name}_seq{seq_len}_pred{pred_len}.pth"
+            self.check_point = torch.load(save_path)
+            self.model.load_state_dict(self.check_point)
+        else:
+            for epoch in range(config.num_epochs):
+                actual_epochs += 1
+                self.model.train()
+                running_loss = 0.0
+                for i, (input, target, input_mark, target_mark) in enumerate(
+                    tqdm(self.train_data_loader, desc="Training", ncols=100)
+                ):
+                    optimizer.zero_grad()
+                    input, target, input_mark, target_mark = (
+                        input.to(device),
+                        target.to(device),
+                        input_mark.to(device),
+                        target_mark.to(device),
+                    )
+                    # decoder input
+                    out_loss = self._process(input, target, input_mark, target_mark)
+                    additional_loss = 0
+                    output = out_loss["output"]
+                    if "additional_loss" in out_loss:
+                        additional_loss = out_loss["additional_loss"]
+                    target = target[:, -config.horizon :, :series_dim]
+                    output = output[:, -config.horizon :, :series_dim]
+                    output, target = self._post_process(output, target)
+                    loss = criterion(output, target)
+                    total_loss = loss + additional_loss
+                    if config.use_amp == 1:
+                        scaler.scale(total_loss).backward()
+                        scaler.step(optimizer)
+                        scaler.update()
+                    else:
+                        total_loss.backward()
+                        optimizer.step()
+                    if self.config.lradj == "TST":
+                        self._adjust_lr(optimizer, epoch + 1, config)
+                    running_loss += total_loss.item()
+                avg_loss = running_loss / len(self.train_data_loader)
+                logger.info(f"Epoch {epoch} Train Loss is : {avg_loss:.7f}")
+                if train_ratio_in_tv != 1:
+                    valid_loss = self.validate(valid_data_loader, series_dim, criterion)
+                    improved = self.early_stopping(valid_loss, self.model)
+                    if improved:
+                        save_check = getattr(self.config, "save_check", False)
+                        self.check_point = self.save_checkpoint(self.model, save_check)
+                    if self.early_stopping.early_stop:
+                        break
+                if self.config.lradj != "TST":
                     self._adjust_lr(optimizer, epoch + 1, config)
 
-            if train_ratio_in_tv != 1:
-                valid_loss = self.validate(valid_data_loader, series_dim, criterion)
-                improved = self.early_stopping(valid_loss, self.model)
-                if improved:
-                    self.check_point = self.save_checkpoint(self.model)
-                if self.early_stopping.early_stop:
-                    break
+        end_time = time.time()
+        total_time = end_time - start_time
+        avg_epoch_time = total_time / actual_epochs if actual_epochs > 0 else 0
+        logger.info(f"Total training time: {total_time:.5f} seconds")
+        logger.info(f"Average epoch time: {avg_epoch_time:.5f} seconds")
+        # ===== save to JSON =====
+        time_log = {
+            "train_time": round(total_time, 5),
+            "epoch_time": round(avg_epoch_time, 5),
+        }
+        save_dir = getattr(config, "log_dir", "logs")
+        os.makedirs(save_dir, exist_ok=True)
+        save_path = os.path.join(save_dir, f"time.json")
+        with open(save_path, "w") as f:
+            json.dump(time_log, f, indent=4)
 
-            if self.config.lradj != "TST":
-                self._adjust_lr(optimizer, epoch + 1, config)
-
-    def forecast(
-        self,
-        horizon: int,
-        series: pd.DataFrame,
-        *,
-        covariates: Optional[dict] = None,
-    ) -> np.ndarray:
+    def forecast(self, horizon: int, series: pd.DataFrame, *, covariates: Optional[dict] = None) -> np.ndarray:
         """
         Make predictions.
         :param horizon: The predicted length.
@@ -514,27 +530,20 @@ class DeepForecastingModelBase(ModelBase):
         exog_data = covariates.get("exog", None)
         if exog_data is not None:
             series = pd.concat([series, exog_data], axis=1)
-            if (
-                hasattr(self.config, "output_chunk_length")
-                and horizon != self.config.output_chunk_length
-            ):
+            if hasattr(self.config, "output_chunk_length") and horizon != self.config.output_chunk_length:
                 raise ValueError(
                     f"Error: 'exog' is enabled during training, but horizon ({horizon}) != output_chunk_length ({self.config.output_chunk_length}) during forecast."
                 )
-
         if self.check_point is not None:
             self.model.load_state_dict(self.check_point)
-
         if self.config.norm:
             series = pd.DataFrame(
                 self.scaler.transform(series.values),
                 columns=series.columns,
                 index=series.index,
             )
-
         if self.model is None:
             raise ValueError("Model not trained. Call the fit() function first.")
-
         config = self.config
         series, test = split_time(series, len(series) - config.seq_len)
         test = self.padding_data_for_forecast(test)
@@ -571,9 +580,7 @@ class DeepForecastingModelBase(ModelBase):
 
                 if answer.shape[0] >= horizon:
                     if self.config.norm:
-                        answer[-horizon:] = self.scaler.inverse_transform(
-                            answer[-horizon:]
-                        )
+                        answer[-horizon:] = self.scaler.inverse_transform(answer[-horizon:])
                     return answer[-horizon:, :series_dim]
 
                 output = output.cpu().numpy()[:, -config.horizon :]
@@ -592,9 +599,7 @@ class DeepForecastingModelBase(ModelBase):
                     drop_last=False,
                 )
 
-    def batch_forecast(
-        self, horizon: int, batch_maker: BatchMaker, **kwargs
-    ) -> np.ndarray:
+    def batch_forecast(self, horizon: int, batch_maker: BatchMaker, **kwargs) -> np.ndarray:
         """
         Make predictions by batch.
 
@@ -623,10 +628,7 @@ class DeepForecastingModelBase(ModelBase):
         exog_data = covariates.get("exog")
         if exog_data is not None:
             input_np = np.concatenate((input_np, exog_data), axis=2)
-            if (
-                hasattr(self.config, "output_chunk_length")
-                and horizon != self.config.output_chunk_length
-            ):
+            if hasattr(self.config, "output_chunk_length") and horizon != self.config.output_chunk_length:
                 raise ValueError(
                     f"Error: 'exog' is enabled during training, but horizon ({horizon}) != output_chunk_length ({self.config.output_chunk_length}) during forecast."
                 )
@@ -636,18 +638,14 @@ class DeepForecastingModelBase(ModelBase):
             input_np = self.scaler.transform(flattened_data).reshape(origin_shape)
 
         input_index = input_data["time_stamps"]
-        padding_len = (
-            math.ceil(horizon / self.config.horizon) + 1
-        ) * self.config.horizon
+        padding_len = (math.ceil(horizon / self.config.horizon) + 1) * self.config.horizon
         all_mark = self._padding_time_stamp_mark(input_index, padding_len)
 
         answers = self._perform_rolling_predictions(horizon, input_np, all_mark, device)
 
         if self.config.norm:
             flattened_data = answers.reshape((-1, answers.shape[-1]))
-            answers = self.scaler.inverse_transform(flattened_data).reshape(
-                answers.shape
-            )
+            answers = self.scaler.inverse_transform(flattened_data).reshape(answers.shape)
 
         return answers[..., :series_dim]
 
@@ -685,13 +683,7 @@ class DeepForecastingModelBase(ModelBase):
                 output = out_loss["output"]
                 column_num = output.shape[-1]
                 real_batch_size = output.shape[0]
-                answer = (
-                    output.cpu()
-                    .numpy()
-                    .reshape(real_batch_size, -1, column_num)[
-                        :, -self.config.horizon :, :
-                    ]
-                )
+                answer = output.cpu().numpy().reshape(real_batch_size, -1, column_num)[:, -self.config.horizon :, :]
                 answers.append(answer)
                 if sum(a.shape[1] for a in answers) >= horizon:
                     break
@@ -733,9 +725,7 @@ class DeepForecastingModelBase(ModelBase):
                 input_np.shape[2],
             )
         )
-        target_np[:, : self.config.label_len, :] = input_np[
-            :, -self.config.label_len :, :
-        ]
+        target_np[:, : self.config.label_len, :] = input_np[:, -self.config.label_len :, :]
         advance_len = rolling_time * self.config.horizon
         input_mark_np = all_mark[:, advance_len : self.config.seq_len + advance_len, :]
         start = self.config.seq_len - self.config.label_len + advance_len
@@ -746,3 +736,72 @@ class DeepForecastingModelBase(ModelBase):
             :,
         ]
         return input_np, target_np, input_mark_np, target_mark_np
+
+    def log_model_info(self, model, train_dataset=None, config=None, device="cuda"):
+        import gc
+
+        if train_dataset is not None and config is not None:
+            x_enc, y, x_mark_enc, y_mark = train_dataset[0]
+
+            # all on CPU
+            x_enc = x_enc.unsqueeze(0)
+            x_mark_enc = x_mark_enc.unsqueeze(0)
+            y_mark = y_mark.unsqueeze(0)
+
+            dec_input = torch.zeros_like(y[-config.horizon :, :]).unsqueeze(0).float()
+            dec_input = torch.cat([y[: config.label_len, :].unsqueeze(0).float(), dec_input], dim=1)
+
+            dummy_input = (x_enc, x_mark_enc, dec_input, y_mark)
+        else:
+            return None
+
+        # ---------- params ----------
+        model_parameters = filter(lambda p: p.requires_grad, model.parameters())
+        total_params = sum([np.prod(p.size()) for p in model_parameters])
+        memory_usage_MB = total_params * 4 / 1024**2
+
+        # ---------- copy model to CPU ----------
+        model_cpu = deepcopy(model).cpu()
+
+        # ---------- FLOPs (thop) on CPU ----------
+        flops, thop_params = profile(model_cpu, inputs=dummy_input, verbose=False)
+
+        # ---------- MACs (torchprofile) on CPU ----------
+        macs = torchprofile.profile_macs(model_cpu, dummy_input)
+        if torch.cuda.is_available():
+            allocated = torch.cuda.memory_allocated(device) / (1024**2)
+            reserved = torch.cuda.memory_reserved(device) / (1024**2)
+        else:
+            allocated = reserved = 0.0
+
+        def format_count(number):
+            if number >= 1e9:
+                return f"{number/1e9:.3f} G"
+            elif number >= 1e6:
+                return f"{number/1e6:.3f} M"
+            elif number >= 1e3:
+                return f"{number/1e3:.3f} K"
+            else:
+                return str(number)
+
+        info_dict = {
+            "total_params": int(total_params),
+            "param_memory_MB": round(memory_usage_MB, 2),
+            "FLOPs_thop": format_count(flops),
+            "MACs_ptflops": format_count(macs),
+            "GPU_memory_allocated_MB": round(allocated, 2),
+            "GPU_memory_reserved_MB": round(reserved, 2),
+        }
+
+        for k, v in info_dict.items():
+            logger.info(f"{k}: {v}")
+
+        # ---------- save JSON ----------
+        save_path = os.path.join(getattr(config, "log_dir", "logs"), "model_info.json")
+        os.makedirs(os.path.dirname(save_path), exist_ok=True)
+        with open(save_path, "w") as f:
+            json.dump(info_dict, f, indent=4)
+        del model_cpu, flops, thop_params, macs, dummy_input
+        gc.collect()
+        torch.cuda.empty_cache()
+        return info_dict

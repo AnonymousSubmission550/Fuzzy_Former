@@ -1,16 +1,17 @@
 import copy
 import os
-
 import numpy as np
 import torch
 import matplotlib.pyplot as plt
 import pandas as pd
+import json
+import logging
 
+logger = logging.getLogger(__name__)
 plt.switch_backend("agg")
 
 
 def adjust_learning_rate(optimizer, epoch, args):
-    # lr = args.learning_rate * (0.2 ** (epoch // 2))
     if args.lradj == "type1":
         lr_adjust = {epoch: args.lr * (0.5 ** ((epoch - 1) // 1))}
     elif args.lradj == "type2":
@@ -19,7 +20,7 @@ def adjust_learning_rate(optimizer, epoch, args):
         lr = lr_adjust[epoch]
         for param_group in optimizer.param_groups:
             param_group["lr"] = lr
-        print("Updating learning rate to {}".format(lr))
+        logger.info(f"Updating learning rate to {lr}")
 
 
 class EarlyStopping:
@@ -50,8 +51,29 @@ class EarlyStopping:
     def save_checkpoint(self, val_loss, model):
         print(f"Validation loss decreased ({self.val_loss_min:.6f} --> {val_loss:.6f}).  Saving model ...")
         self.check_point = copy.deepcopy(model.state_dict())
-        # self.check_point = model.state_dict()
         self.val_loss_min = val_loss
+
+        config_dir = "config"
+        save_file = os.path.join(config_dir, "args.json")
+        with open(save_file, "r") as f:
+            loaded_args = json.load(f)
+
+        model_full = loaded_args["model_name"][0]
+        model_name = model_full.rsplit(".", 1)[-1]
+        data_full = loaded_args["data_name_list"][0]
+        data_name = data_full.rsplit(".", 1)[0]
+        hyper_params_str = loaded_args["model_hyper_params"][0]
+        hyper_params = json.loads(hyper_params_str)
+        seq_len = hyper_params["seq_len"]
+        pred_len = hyper_params["horizon"]
+
+        save_dir = "./check_point"
+        os.makedirs(save_dir, exist_ok=True)
+
+        filename = f"{model_name}_{data_name}_seq{seq_len}_pred{pred_len}.pth"
+        save_path = os.path.join(save_dir, filename)
+
+        torch.save(self.check_point, save_path)
 
 
 class dotdict(dict):

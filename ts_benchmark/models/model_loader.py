@@ -58,9 +58,7 @@ def import_model_info(model_path: str) -> Union[Dict, Callable]:
     model_info = _import_attribute(model_path)
 
     if not isinstance(model_info, (Dict, Callable)):
-        raise ValueError(
-            f"Unsupported model info with type {type(model_info).__name__}"
-        )
+        raise ValueError(f"Unsupported model info with type {type(model_info).__name__}")
 
     return model_info
 
@@ -86,11 +84,7 @@ def get_model_info(model_config: Dict) -> Union[Dict, Callable]:
     :raises AttributeError: If the specified `model_name` cannot be found in the imported module.
     """
     model_name_candidates = [
-        (
-            model_config["model_name"][7:]
-            if model_config["model_name"].startswith("global.")
-            else None
-        ),
+        (model_config["model_name"][7:] if model_config["model_name"].startswith("global.") else None),
         "ts_benchmark.baselines." + model_config["model_name"],
         model_config["model_name"],
     ]
@@ -117,9 +111,7 @@ def get_model_info(model_config: Dict) -> Union[Dict, Callable]:
     return model_info
 
 
-def get_model_hyper_params(
-    recommend_model_hyper_params: Dict, required_hyper_params: Dict, model_config: Dict
-) -> Dict:
+def get_model_hyper_params(recommend_model_hyper_params: Dict, required_hyper_params: Dict, model_config: Dict) -> Dict:
     """
     Obtain the hyperparameters of the model.
 
@@ -230,7 +222,5 @@ def get_models(all_model_config: Dict) -> List[ModelFactory]:
             model_config,
         )
         # Add Model Factory to List
-        model_factory_list.append(
-            ModelFactory(model_name, model_factory, model_hyper_params)
-        )
+        model_factory_list.append(ModelFactory(model_name, model_factory, model_hyper_params))
     return model_factory_list

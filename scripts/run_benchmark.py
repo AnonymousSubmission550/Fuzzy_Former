@@ -6,22 +6,33 @@ import os
 import sys
 import warnings
 from typing import Dict, NoReturn
-
+from datetime import datetime
 import torch
 import numpy as np
 
 sys.path.insert(0, os.path.abspath(os.path.dirname(os.path.dirname(__file__))))
-
 from ts_benchmark.utils.get_file_name import get_unique_file_suffix
 from ts_benchmark.report import report
 from ts_benchmark.common.constant import CONFIG_PATH, THIRD_PARTY_PATH
 from ts_benchmark.pipeline import pipeline
 from ts_benchmark.utils.parallel import ParallelBackend
 
-
 sys.path.insert(0, THIRD_PARTY_PATH)
-
 warnings.filterwarnings("ignore")
+
+import os
+import json
+import pandas as pd
+from datetime import datetime
+
+
+def parse_snr(value):
+    if value.lower() == "none":
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"Invalid SNR value: {value}. Must be a float or 'None'.")
 
 
 def str_to_bool(value: str) -> bool:
@@ -103,6 +114,8 @@ def build_evaluation_config(args: argparse.Namespace, config_data: Dict) -> Dict
         default_strategy_args["seed"] = args.seed
     if args.save_true_pred is not None:
         default_strategy_args["save_true_pred"] = args.save_true_pred
+    if args.snr_db is not None:
+        default_strategy_args["snr_db"] = args.snr_db
     default_strategy_args["deterministic"] = args.deterministic
 
     return evaluation_config
@@ -127,7 +140,7 @@ def init_worker(env: Dict) -> NoReturn:
     torch.set_num_threads(1)
 
 
-if __name__ == "__main__":
+def run_benchmark():
     parser = argparse.ArgumentParser(
         description="run_benchmark",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
@@ -255,14 +268,12 @@ if __name__ == "__main__":
         default=100,
         help="Max tasks to run on a single worker when using parallel backends",
     )
-
     # report_config
     parser.add_argument(
         "--aggregate_type",
         default="mean",
         help="Select the baseline algorithm to compare",
     )
-
     parser.add_argument(
         "--report-method",
         type=str,
@@ -273,29 +284,71 @@ if __name__ == "__main__":
         ],
         help="Presentation form of algorithm performance comparison results",
     )
-
     parser.add_argument(
         "--save-path",
         type=str,
         default=None,
         help="The relative path for saving evaluation results, relative to the result folder",
     )
-
     parser.add_argument(
-        "--save-true-pred",
+        "--save_true_pred",
         type=str_to_bool,
         default=None,
         help="If true, saves the model's prediction results " "and the true values in evaluation result file",
     )
-
-    args = parser.parse_args()
-
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s(%(lineno)d): %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
+    parser.add_argument(
+        "--snr_db",
+        type=parse_snr,
+        default=None,
+        help="Signal-to-noise ratio (in dB). If not specified, it will be set automatically or ignored.",
     )
+    args = parser.parse_args()
+    args.save_path = os.path.join("csv", args.save_path)
+    logger = logging.getLogger()
+    logger.setLevel(logging.INFO)
+    ## add
+    args_dict = vars(args)
+    hp = json.loads(args.model_hyper_params[0]) if args.model_hyper_params else {}
+    strategy = json.loads(args.strategy_args) if args.strategy_args else {}
+    model_full = args.model_name[0] if args.model_name else "unknown"
+    model_name = model_full.rsplit(".", 1)[-1]
+    data_full = args.data_name_list[0] if args.data_name_list else "unknown"
+    data_name = data_full.rsplit(".", 1)[0]
+    horizon = hp.get("horizon") or hp.get("pred_len") or strategy.get("horizon") or 0
+    ablation = hp.get("ablation", "full")
+    seq_len = hp.get("seq_len", 96)
+    pred_len = horizon
 
+    run_dir = os.path.join("logs", data_name, model_name, f"h{horizon}", ablation, f"p{os.getpid()}")
+    os.makedirs(run_dir, exist_ok=True)
+
+    save_file = os.path.join(run_dir, "args.json")
+    with open(save_file, "w") as f:
+        json.dump(args_dict, f, indent=4)
+
+    args_dict["_log_dir"] = run_dir
+
+    timestamp = datetime.now().strftime("%m%d-%H%M%S")
+    log_filename = f"{model_name}-{data_name}-{seq_len}-{pred_len}-{timestamp}.log"
+    log_path = os.path.join(run_dir, log_filename)
+
+    console_handler = logging.StreamHandler()
+    console_handler.setLevel(logging.INFO)
+    console_formatter = logging.Formatter(
+        "%(asctime)s [%(levelname)s] %(name)s(%(lineno)d): %(message)s", "%Y-%m-%d %H:%M:%S"
+    )
+    console_handler.setFormatter(console_formatter)
+
+    file_handler = logging.FileHandler(log_path, mode="w")
+    file_handler.setLevel(logging.INFO)
+    file_formatter = logging.Formatter(
+        "%(asctime)s [%(levelname)s] %(name)s(%(lineno)d): %(message)s", "%Y-%m-%d %H:%M:%S"
+    )
+    file_handler.setFormatter(file_formatter)
+
+    logger.addHandler(console_handler)
+    logger.addHandler(file_handler)
+    ## add end
     torch.set_num_threads(3)
     with open(os.path.join(CONFIG_PATH, args.config_path), "r") as file:
         config_data = json.load(file)
@@ -315,6 +368,13 @@ if __name__ == "__main__":
     evaluation_config = build_evaluation_config(args, config_data)
     report_config = build_report_config(args, config_data)
 
+    # inject run_dir for downstream pipeline / model to read/write JSON
+    model_config["log_dir"] = run_dir
+    evaluation_config["log_dir"] = run_dir
+    for model_entry in model_config.get("models", []):
+        if isinstance(model_entry.get("model_hyper_params"), dict):
+            model_entry["model_hyper_params"]["log_dir"] = run_dir
+
     ParallelBackend().init(
         backend=args.eval_backend,
         n_workers=args.num_workers,
@@ -324,20 +384,15 @@ if __name__ == "__main__":
         max_tasks_per_child=args.max_tasks_per_child,
         worker_initializers=[init_worker],
     )
-
     try:
-        log_filenames = pipeline(
+        pipeline(
             data_config,
             model_config,
             evaluation_config,
         )
-
     finally:
         ParallelBackend().close(force=True)
 
-    report_config["log_files_list"] = log_filenames
-    if args.report_method == "csv":
-        filename = get_unique_file_suffix()
-        leaderboard_file_name = "test_report" + filename
-        report_config["leaderboard_file_name"] = leaderboard_file_name
-    report(report_config, report_method=args.report_method)
+
+if __name__ == "__main__":
+    run_benchmark()
