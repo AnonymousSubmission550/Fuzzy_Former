@@ -1,4 +1,4 @@
-# FuzzyFormer: A Fuzzy Attention-Enhanced Transformer for Long-Term Time Series Forecasting
+# Fuzzyformer: A Fuzzy Attention-Enhanced Transformer for Long-Term Time Series Forecasting
 
 1\. Environment Setup
 ---------------------
@@ -6,8 +6,8 @@
 We recommend using **conda** to create a clean Python environment (tested under **Python 3.11**):
 
 ```bash
-conda create -n fuzzyformer python=3.11 -y
-conda activate fuzzyformer
+conda create -n Fuzzyformer python=3.11 -y
+conda activate Fuzzyformer
 ```
 
 * * *
@@ -49,7 +49,7 @@ dataset/
 
 We provide **experiment scripts** for all benchmarks in `./scripts/multivariate_forecast`
 
-For example, to reproduce the **ETTh1 dataset** experiment with FuzzyFormer, simply run:
+For example, to reproduce the **ETTh1 dataset** experiment with Fuzzyformer, simply run:
 
 ```bash
 sh ./scripts/multivariate_forecast/ETTh1_script/Fuzzyformer.sh
